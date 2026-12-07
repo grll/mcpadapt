@@ -564,3 +564,30 @@ def test_client_session_timeout_parameter_propagation(echo_server_script):
         DummyAdapter(),
     )
     assert adapter_default.client_session_timeout_seconds == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_on_refresh", [False, True])
+async def test_async_setup_releases_connections_on_error(monkeypatch, fail_on_refresh):
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+
+    closed = []
+
+    @asynccontextmanager
+    async def connect(params, timeout):
+        if params["url"] == "second" and not fail_on_refresh:
+            raise RuntimeError("connection failed")
+        session = AsyncMock()
+        session.list_tools.side_effect = RuntimeError("refresh failed")
+        try:
+            yield session, []
+        finally:
+            closed.append(params["url"])
+
+    monkeypatch.setattr("mcpadapt.core.mcptools", connect)
+    adapter = MCPAdapt([{"url": "first"}, {"url": "second"}], DummyAdapter())
+    with pytest.raises(RuntimeError, match="failed"):
+        async with adapter:
+            pytest.fail("setup should fail")
+    assert closed == (["second", "first"] if fail_on_refresh else ["first"])
