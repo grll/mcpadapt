@@ -211,3 +211,26 @@ def test_tool_name_with_keyword():
         assert len(tools) == 1
         assert tools[0].name == "def_"
         assert tools[0].invoke("hello") == "Echo: hello"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.parametrize("text", ["Record missing", None])
+async def test_failed_tool_result_raises_tool_exception(use_async, text):
+    from unittest.mock import AsyncMock, Mock
+
+    from langchain_core.tools import ToolException
+    from mcp.types import CallToolResult, TextContent, Tool
+
+    tool = Tool(
+        name="lookup", description="Look up a record.", inputSchema={"type": "object"}
+    )
+    result = CallToolResult(
+        isError=True, content=[TextContent(type="text", text=text)] if text else []
+    )
+    adapter = LangChainAdapter()
+    with pytest.raises(ToolException, match=text or "MCP tool execution failed"):
+        if use_async:
+            await adapter.async_adapt(AsyncMock(return_value=result), tool).ainvoke({})
+        else:
+            adapter.adapt(Mock(return_value=result), tool).invoke({})
