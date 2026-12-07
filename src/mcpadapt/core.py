@@ -335,18 +335,18 @@ class MCPAdapt:
         ]
 
     async def __aenter__(self) -> list[Any]:
-        self._ctxmanager = AsyncExitStack()
+        async with AsyncExitStack() as stack:
+            connections = [
+                await stack.enter_async_context(
+                    mcptools(params, self.client_session_timeout_seconds)
+                )
+                for params in self.serverparams
+            ]
 
-        connections = [
-            await self._ctxmanager.enter_async_context(
-                mcptools(params, self.client_session_timeout_seconds)
-            )
-            for params in self.serverparams
-        ]
-
-        self.sessions, self.mcp_tools = [list(c) for c in zip(*connections)]
-
-        return await self.atools()
+            self.sessions, self.mcp_tools = [list(c) for c in zip(*connections)]
+            tools = await self.atools()
+            self._ctxmanager = stack.pop_all()
+            return tools
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         await self._ctxmanager.__aexit__(exc_type, exc_val, exc_tb)
