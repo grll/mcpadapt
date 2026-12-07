@@ -18,6 +18,7 @@ import jsonref
 import langchain_core
 import mcp
 from langchain.tools import BaseTool
+from langchain_core.tools import ToolException
 
 from mcpadapt.core import ToolAdapter
 
@@ -54,6 +55,17 @@ def _sanitize_function_name(name):
         name = f"{name}_"
 
     return name
+
+
+def _tool_result_text(result: mcp.types.CallToolResult) -> str:
+    if result.isError:
+        message = "\n".join(
+            block.text
+            for block in result.content
+            if isinstance(block, mcp.types.TextContent)
+        )
+        raise ToolException(message or "MCP tool execution failed")
+    return result.content[0].text
 
 
 def _generate_tool_class(
@@ -122,10 +134,10 @@ def _generate_tool_class(
 
     # change def statement and return statement based on async_func
     def_statement = "def"
-    return_statement = f"return func({argument}).content[0].text"
+    return_statement = f"return func({argument})"
     if async_func:
         def_statement = "async def"
-        return_statement = f"return (await func({argument})).content[0].text"
+        return_statement = f"return await func({argument})"
 
     # define the decorator based on parse_docstring
     decorator = "@tool(parse_docstring=True)" if parse_docstring else "@tool"
@@ -143,8 +155,7 @@ def _generate_tool_class(
 def _instanciate_tool(
     mcp_tool_name: str,
     generate_class_template: Callable[[bool], str],
-    func: Callable[[dict | None], mcp.types.CallToolResult]
-    | Callable[[dict | None], Coroutine[Any, Any, mcp.types.CallToolResult]],
+    func: Callable[[dict | None], str | Coroutine[Any, Any, str]],
 ) -> BaseTool:
     """Instanciate a tool from a class template and a function wrapping the mcp tool_call.
 
@@ -205,7 +216,10 @@ class LangChainAdapter(ToolAdapter):
             mcp_tool.inputSchema,
             False,
         )
-        return _instanciate_tool(mcp_tool_name, generate_class_template, func)
+        def call(arguments: dict | None) -> str:
+            return _tool_result_text(func(arguments))
+
+        return _instanciate_tool(mcp_tool_name, generate_class_template, call)
 
     def async_adapt(
         self,
@@ -232,7 +246,10 @@ class LangChainAdapter(ToolAdapter):
             mcp_tool.inputSchema,
             True,
         )
-        return _instanciate_tool(mcp_tool_name, generate_class_template, afunc)
+        async def call(arguments: dict | None) -> str:
+            return _tool_result_text(await afunc(arguments))
+
+        return _instanciate_tool(mcp_tool_name, generate_class_template, call)
 
 
 if __name__ == "__main__":
