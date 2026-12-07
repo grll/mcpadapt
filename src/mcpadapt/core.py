@@ -5,7 +5,6 @@ basic interfaces and classes for adapting tools from MCP to the desired Agent fr
 """
 
 import asyncio
-import copy
 import threading
 from abc import ABC, abstractmethod
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -105,8 +104,7 @@ async def mcptools(
     if isinstance(serverparams, StdioServerParameters):
         client = stdio_client(serverparams)
     elif isinstance(serverparams, dict):
-        # Create a deep copy to avoid modifying the original dict
-        client_params = copy.deepcopy(serverparams)
+        client_params = serverparams.copy()
         transport = client_params.pop("transport", "sse")
         if transport in TRANSPORTS:
             client = TRANSPORTS[transport](**client_params)

@@ -564,3 +564,35 @@ def test_client_session_timeout_parameter_propagation(echo_server_script):
         DummyAdapter(),
     )
     assert adapter_default.client_session_timeout_seconds == 5
+
+
+@pytest.mark.asyncio
+async def test_transport_receives_original_callback_object(monkeypatch):
+    from contextlib import asynccontextmanager
+    from threading import Lock
+    from unittest.mock import AsyncMock, MagicMock
+
+    from mcpadapt.core import TRANSPORTS, mcptools
+
+    class TransportCallback:
+        def __init__(self):
+            self.lock = Lock()
+
+        def __call__(self, *args, **kwargs):
+            pass
+
+    callback = TransportCallback()
+    params = {"transport": "streamable-http", "httpx_client_factory": callback}
+
+    @asynccontextmanager
+    async def transport(httpx_client_factory):
+        assert httpx_client_factory is callback
+        yield None, None
+
+    session = MagicMock()
+    session.__aenter__.return_value = AsyncMock()
+    monkeypatch.setitem(TRANSPORTS, "streamable-http", transport)
+    monkeypatch.setattr("mcpadapt.core.ClientSession", lambda *args: session)
+    async with mcptools(params):
+        pass
+    assert params == {"transport": "streamable-http", "httpx_client_factory": callback}
