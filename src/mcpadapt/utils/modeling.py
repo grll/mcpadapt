@@ -139,14 +139,19 @@ def create_model_from_json_schema(
             else:
                 field_type = Union[tuple(types)]  # type: ignore
             default = field_schema.get("default")
-            is_required = field_name in required and default is None
+            # `default` is an annotation in JSON Schema, it does not make a
+            # `required` property optional.  A required property may still be
+            # nullable if its schema explicitly allows null; then keep the
+            # Optional type but require a value to be provided.
+            is_required = field_name in required
 
-            if is_nullable and not is_required:
+            if is_nullable:
                 field_type = Optional[field_type]  # type: ignore
 
             return field_type, ... if is_required else default
 
         # Handle arrays
+        is_nullable = False
         if field_schema.get("type") == "array" and "items" in field_schema:
             item_type, _ = get_field_type("item", field_schema["items"], set())
             field_type = List[item_type]  # type: ignore
@@ -156,6 +161,7 @@ def create_model_from_json_schema(
 
             # Handle list-type (multiple allowed types in JSON Schema)
             if isinstance(json_type, list):
+                is_nullable = "null" in json_type
                 # Convert to Union type (consistent with anyOf handling)
                 types = []
                 for t in json_type:
@@ -175,13 +181,18 @@ def create_model_from_json_schema(
 
         # Handle optionality and default values
         default = field_schema.get("default")
-        is_required = field_name in required and default is None
+        # `default` is only an annotation; it must not turn a required
+        # property into an optional one.  This also prevents a non-nullable
+        # required property from becoming Optional[int] and accepting None.
+        is_required = field_name in required
 
-        if not is_required:
+        if is_required:
+            if is_nullable:
+                field_type = Optional[field_type]  # type: ignore
+            return field_type, ...
+        else:
             field_type = Optional[field_type]  # type: ignore
             default = default if default is not None else None
-        else:
-            default = ...
 
         return field_type, default
 

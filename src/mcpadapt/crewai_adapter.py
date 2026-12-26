@@ -15,6 +15,7 @@ from crewai.tools import BaseTool  # type: ignore
 from pydantic import BaseModel
 
 from mcpadapt.core import ToolAdapter
+from mcpadapt.utils.content import call_tool_result_to_text
 from mcpadapt.utils.modeling import (
     create_model_from_json_schema,
     resolve_refs_and_remove_defs,
@@ -87,17 +88,26 @@ class CrewAIAdapter(ToolAdapter):
                         filtered_kwargs[key] = value
 
                 result = func(filtered_kwargs)
-                return (
-                    result.content[0].text
-                    if len(result.content) == 1
-                    else str(
-                        [
-                            content.text
-                            for content in result.content
-                            if hasattr(content, "text")
-                        ]
+                text = call_tool_result_to_text(result)
+                if getattr(result, "isError", False):
+                    detail = text.strip() or "no error details were provided"
+                    raise ValueError(f"MCP tool '{self.name}' failed: {detail}")
+                if all(
+                    isinstance(content, mcp.types.TextContent)
+                    for content in result.content
+                ):
+                    # Keep the historical output shape for text-only results
+                    # (single text block, or the string repr of the list for
+                    # multiple blocks) for backwards compatibility.
+                    return (
+                        result.content[0].text
+                        if len(result.content) == 1
+                        else str([content.text for content in result.content])
                     )
-                )
+                # Non-text blocks (image/audio/resource) are rendered by the
+                # shared helper instead of raising AttributeError or being
+                # silently dropped.
+                return text
 
             def _generate_description(self):
                 args_schema = {
