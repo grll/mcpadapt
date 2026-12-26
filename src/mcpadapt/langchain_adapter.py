@@ -20,6 +20,7 @@ import mcp
 from langchain.tools import BaseTool
 
 from mcpadapt.core import ToolAdapter
+from mcpadapt.utils.content import call_tool_result_to_text
 
 log = logging.getLogger(__name__)
 
@@ -122,10 +123,10 @@ def _generate_tool_class(
 
     # change def statement and return statement based on async_func
     def_statement = "def"
-    return_statement = f"return func({argument}).content[0].text"
+    return_statement = f"return _mcp_content_as_text(func({argument}))"
     if async_func:
         def_statement = "async def"
-        return_statement = f"return (await func({argument})).content[0].text"
+        return_statement = f"return _mcp_content_as_text(await func({argument}))"
 
     # define the decorator based on parse_docstring
     decorator = "@tool(parse_docstring=True)" if parse_docstring else "@tool"
@@ -159,7 +160,11 @@ def _instanciate_tool(
     """
 
     # Create namespace and execute the class definition
-    namespace = {"tool": langchain_core.tools.tool, "func": func}
+    namespace = {
+        "tool": langchain_core.tools.tool,
+        "func": func,
+        "_mcp_content_as_text": call_tool_result_to_text,
+    }
     try:
         exec(generate_class_template(True), namespace)
     except ValueError as e:
