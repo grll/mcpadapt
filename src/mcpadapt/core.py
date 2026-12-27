@@ -218,6 +218,7 @@ class MCPAdapt:
         self.task = None
 
         self.ready = threading.Event()
+        self._startup_error: Exception | None = None
         self.thread = threading.Thread(target=self._run_loop, daemon=True)
 
         self.connect_timeout = connect_timeout
@@ -244,6 +245,12 @@ class MCPAdapt:
             self.loop.run_until_complete(self.task)
         except asyncio.CancelledError:
             pass
+        except Exception as exc:
+            if self.ready.is_set():
+                raise
+            # The connection stack has unwound. Wake start() with the original error.
+            self._startup_error = exc
+            self.ready.set()
 
     def tools(self) -> list[Any]:
         """Returns the tools from the MCP server adapted to the desired Agent framework.
@@ -298,6 +305,9 @@ class MCPAdapt:
             raise TimeoutError(
                 f"Couldn't connect to the MCP server after {self.connect_timeout} seconds"
             )
+        if self._startup_error is not None:
+            self.close()
+            raise self._startup_error
 
     def close(self):
         """Clean up resources and stop the client."""

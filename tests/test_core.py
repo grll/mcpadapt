@@ -1,4 +1,5 @@
 import time
+from contextlib import asynccontextmanager
 from textwrap import dedent
 from typing import Any, Callable, Coroutine
 
@@ -504,6 +505,46 @@ async def test_basic_async_multiple_websocket(echo_websocket_server):
         assert mcp_tool_call_result.content[0].text == "Echo: hello"
         mcp_tool_call_result = await tools[1]({"text": "world"})
         assert mcp_tool_call_result.content[0].text == "Echo: world"
+
+
+def test_sync_invalid_transport() -> None:
+    client = MCPAdapt({"transport": "unknown"}, DummyAdapter(), connect_timeout=2)
+    try:
+        with pytest.raises(ValueError, match="Invalid transport"):
+            with client:
+                pytest.fail("invalid transport should prevent context entry")
+        assert not client.thread.is_alive()
+        assert client.loop.is_closed()
+    finally:
+        client.close()
+
+
+def test_sync_partial_connection_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed = []
+    failure = ConnectionError("second server refused the connection")
+
+    @asynccontextmanager
+    async def connect(params, timeout):
+        if params["url"] == "second":
+            raise failure
+        try:
+            yield object(), []
+        finally:
+            closed.append(params["url"])
+
+    monkeypatch.setattr("mcpadapt.core.mcptools", connect)
+    client = MCPAdapt(
+        [{"url": "first"}, {"url": "second"}], DummyAdapter(), connect_timeout=2
+    )
+    try:
+        with pytest.raises(ConnectionError) as exc:
+            client.start()
+        assert exc.value is failure
+        assert closed == ["first"]
+        assert not client.thread.is_alive()
+        assert client.loop.is_closed()
+    finally:
+        client.close()
 
 
 def test_connect_timeout(slow_start_server_script):
