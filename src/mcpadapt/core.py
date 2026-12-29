@@ -308,7 +308,12 @@ class MCPAdapt:
 
     def __enter__(self):
         self.start()
-        return self.tools()
+        try:
+            return self.tools()
+        except BaseException:
+            # Python won't call __exit__ if discovery or adaptation fails here.
+            self.close()
+            raise
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
