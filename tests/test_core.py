@@ -1,6 +1,8 @@
 import time
+from contextlib import asynccontextmanager
 from textwrap import dedent
 from typing import Any, Callable, Coroutine
+from unittest.mock import AsyncMock, Mock
 
 import mcp
 import pytest
@@ -26,6 +28,38 @@ class DummyAdapter(ToolAdapter):
         mcp_tool: mcp.types.Tool,
     ):
         return afunc
+
+
+@pytest.mark.parametrize("fail_on_refresh", [True, False])
+def test_sync_entry_failure_closes_sessions(monkeypatch, fail_on_refresh: bool) -> None:
+    closed = []
+    tool = mcp.types.Tool(name="echo", inputSchema={"type": "object"})
+
+    @asynccontextmanager
+    async def connect(params, timeout):
+        session = AsyncMock()
+        session.list_tools.return_value = mcp.types.ListToolsResult(tools=[tool])
+        if fail_on_refresh and params["name"] == "second":
+            session.list_tools.side_effect = ValueError("refresh failed")
+        try:
+            yield session, [tool]
+        finally:
+            closed.append(params["name"])
+
+    monkeypatch.setattr("mcpadapt.core.mcptools", connect)
+    adapter = Mock(spec=ToolAdapter)
+    adapter.adapt.side_effect = ValueError("adapt failed")
+    client = MCPAdapt([{"name": "first"}, {"name": "second"}], adapter)
+    try:
+        message = "refresh failed" if fail_on_refresh else "adapt failed"
+        with pytest.raises(ValueError, match=message), client:
+            pytest.fail("entry should have failed")
+        assert closed == ["second", "first"]
+        assert not client.thread.is_alive()
+        assert client.loop.is_closed()
+    finally:
+        if not client.loop.is_closed():
+            client.close()
 
 
 @pytest.fixture
